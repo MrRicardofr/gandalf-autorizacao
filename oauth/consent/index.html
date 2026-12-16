@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Gandalf · Autorização</title>
+<style>
+  :root { color-scheme: light dark; --dourado: #b8892e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: Canvas; color: CanvasText; }
+  main { width: min(420px, 92vw); padding: 28px; border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 14px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  .sub { margin: 0 0 20px; opacity: .7; }
+  label { display: block; font-size: 13px; margin: 12px 0 4px; opacity: .8; }
+  input { width: 100%; padding: 10px 12px; font: inherit; border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; color: CanvasText; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+  .prim { background: var(--dourado); color: #fff; }
+  .sec { background: transparent; border-color: color-mix(in srgb, CanvasText 25%, transparent); color: CanvasText; }
+  .linha { display: flex; gap: 10px; margin-top: 20px; }
+  .linha button { flex: 1; }
+  .msg { margin-top: 14px; font-size: 14px; }
+  .erro { color: #c0392b; }
+  .caixa { padding: 12px; border-radius: 8px; background: color-mix(in srgb, CanvasText 6%, transparent); margin: 12px 0; font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gandalf</h1>
+  <p class="sub">Autorizar o acesso à base do Gandalf</p>
+
+  <section id="entrar" hidden>
+    <form id="form-entrar">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="senha">Palavra-passe</label>
+      <input id="senha" type="password" autocomplete="current-password" required>
+      <div class="linha"><button class="prim" type="submit">Entrar</button></div>
+    </form>
+  </section>
+
+  <section id="consentir" hidden>
+    <div class="caixa">
+      <div><strong id="cliente">—</strong> pede acesso aos seus dados do Gandalf.</div>
+      <div style="margin-top:6px;opacity:.75">Sessão: <span id="utilizador">—</span></div>
+      <div style="margin-top:6px;opacity:.75">Permissões: <span id="ambito">—</span></div>
+    </div>
+    <div class="linha">
+      <button class="sec" id="recusar" type="button">Recusar</button>
+      <button class="prim" id="aprovar" type="button">Autorizar</button>
+    </div>
+  </section>
+
+  <p class="msg" id="msg" role="status"></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.88.0/dist/umd/supabase.js" integrity="sha384-wG01MbYM13fYanMffM3H7Plcy00D335klDpA0L1JHpdOkLbLXIHnst0SSJGEBuMX" crossorigin="anonymous"></script>
+<script>
+  // Página estática de consentimento OAuth do conector do Gandalf (Supabase Auth como servidor OAuth 2.1).
+  // A chave publicável é pública por natureza; o acesso aos dados é decidido pelo RLS da base.
+  const URL_SUPABASE = "https://qjbkyrnxknbjlqoouesb.supabase.co";
+  const CHAVE_PUBLICAVEL = "sb_publishable_jo5aX6vO9ffmuOv81pSUqQ_Is3zmcL0";
+
+  const $ = (id) => document.getElementById(id);
+  const mensagem = (t, erro) => { $("msg").textContent = t || ""; $("msg").className = "msg" + (erro ? " erro" : ""); };
+  const authId = new URLSearchParams(location.search).get("authorization_id");
+
+  const sb = supabase.createClient(URL_SUPABASE, CHAVE_PUBLICAVEL, { auth: { persistSession: true, detectSessionInUrl: false } });
+
+  async function mostrarConsentimento() {
+    $("entrar").hidden = true;
+    mensagem("A carregar o pedido…");
+    const { data, error } = await sb.auth.oauth.getAuthorizationDetails(authId);
+    if (error) { mensagem("Não foi possível ler o pedido: " + error.message, true); return; }
+    if (!("authorization_id" in data)) { mensagem("Já autorizado. A voltar…"); location.href = data.redirect_url; return; }
+    $("cliente").textContent = data.client?.name || "Aplicação";
+    $("utilizador").textContent = data.user?.email || "—";
+    $("ambito").textContent = data.scope || "—";
+    $("consentir").hidden = false;
+    mensagem("");
+  }
+
+  async function decidir(aprovar) {
+    $("aprovar").disabled = $("recusar").disabled = true;
+    mensagem(aprovar ? "A autorizar…" : "A recusar…");
+    const f = aprovar ? sb.auth.oauth.approveAuthorization : sb.auth.oauth.denyAuthorization;
+    const { data, error } = await f.call(sb.auth.oauth, authId, { skipBrowserRedirect: true });
+    if (error) { mensagem("Falhou: " + error.message, true); $("aprovar").disabled = $("recusar").disabled = false; return; }
+    location.href = data.redirect_url;
+  }
+
+  $("form-entrar").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    mensagem("A entrar…");
+    const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("senha").value });
+    if (error) { mensagem("Email ou palavra-passe errados.", true); return; }
+    $("senha").value = "";
+    mostrarConsentimento();
+  });
+  $("aprovar").addEventListener("click", () => decidir(true));
+  $("recusar").addEventListener("click", () => decidir(false));
+
+  (async () => {
+    if (!authId) { mensagem("Esta página só é usada durante a ligação do conector do Gandalf no Claude."); return; }
+    const { data } = await sb.auth.getSession();
+    if (data.session) mostrarConsentimento();
+    else { $("entrar").hidden = false; $("email").focus(); }
+  })();
+</script>
+</body>
+</html>
